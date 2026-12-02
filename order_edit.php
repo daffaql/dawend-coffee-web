@@ -1,6 +1,11 @@
 <?php
 session_start(); require __DIR__.'/config/database.php'; require __DIR__.'/includes/functions.php';
-$id=trim($_GET['id']??$_POST['id']??'');$order=fetch_order($pdo,$id);if(!$order){flash('error','Pesanan tidak ditemukan.');redirect('orders.php');}
+$id=trim($_GET['id']??$_POST['id']??'');$order=fetch_order($pdo,$id);
+if ($order['statuspesanan'] === 'DISAJIKAN') {
+    flash('error', 'Pesanan yang sudah disajikan tidak dapat diubah lagi.');
+    redirect('order_view.php?id='.urlencode($id));
+}
+if(!$order){flash('error','Pesanan tidak ditemukan.');redirect('orders.php');}
 $pageTitle='Ubah Pesanan';$active='orders';$errors=[];
 if($_SERVER['REQUEST_METHOD']==='POST'){
  $status=$_POST['statusPesanan']??'';$method=$_POST['metodeBayar']??'';$diskon=(float)($_POST['diskon']??0);$pajak=(float)($_POST['pajak']??0);$service=(float)($_POST['serviceCharge']??0);

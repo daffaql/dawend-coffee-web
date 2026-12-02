@@ -1,7 +1,35 @@
 <?php
 session_start(); require __DIR__.'/config/database.php'; require __DIR__.'/includes/functions.php';
 $pageTitle='Buat Pesanan'; $active='create'; $errors=[];
-$shifts=$pdo->query("SELECT s.idshift,s.idcabang,c.namacabang,s.jenisshift,s.tanggal FROM shift s JOIN cabang c ON c.idcabang=s.idcabang ORDER BY s.tanggal DESC,s.idshift")->fetchAll();
+$shifts = $pdo->query("
+    SELECT
+        s.idshift,
+        s.idcabang,
+        c.namacabang,
+        s.jenisshift,
+        s.tanggal
+    FROM shift s
+    JOIN cabang c ON c.idcabang = s.idcabang
+    WHERE s.kasakhir IS NULL
+    AND (
+        -- Shift yang tidak melewati tengah malam
+        (
+            s.jamselesai > s.jammulai
+            AND CURRENT_TIMESTAMP >= (s.tanggal + s.jammulai)
+            AND CURRENT_TIMESTAMP < (s.tanggal + s.jamselesai)
+        )
+
+        OR
+
+        -- Shift malam yang melewati tengah malam
+        (
+            s.jamselesai <= s.jammulai
+            AND CURRENT_TIMESTAMP >= (s.tanggal + s.jammulai)
+            AND CURRENT_TIMESTAMP < (s.tanggal + INTERVAL '1 day' + s.jamselesai)
+        )
+    )
+    ORDER BY s.tanggal DESC, s.idshift
+")->fetchAll();
 $cashiers=$pdo->query("SELECT idpegawai,namapegawai,idcabang FROM pegawai WHERE iskasir=TRUE ORDER BY namapegawai")->fetchAll();
 $tables=$pdo->query("SELECT m.idmeja,m.idcabang,m.nomeja,m.kapasitas,m.area,c.namacabang FROM meja m JOIN cabang c ON c.idcabang=m.idcabang ORDER BY c.namacabang,m.nomeja")->fetchAll();
 $menus=$pdo->query("SELECT m.idmenu,m.namamenu,r.ukuran,r.jenispenjualan,r.harga FROM menu m JOIN riwayat_harga r ON r.idmenu=m.idmenu WHERE m.statustersedia=TRUE AND r.tanggalmulai<=CURRENT_DATE AND (r.tanggalselesai IS NULL OR r.tanggalselesai>CURRENT_DATE) ORDER BY m.namamenu,r.jenispenjualan,r.ukuran")->fetchAll();
@@ -12,11 +40,35 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
  if(!$shift||!$kasir)$errors[]='Shift dan kasir wajib dipilih.';
  if(!in_array($type,['DINE_IN','TAKEAWAY','ONLINE'],true))$errors[]='Tipe pesanan tidak valid.';
  if(!in_array($method,['QRIS','TUNAI','KARTU','GOFOOD'],true))$errors[]='Metode pembayaran tidak valid.';
+if ($type === 'DINE_IN' && $method === 'GOFOOD') {
+    $errors[] = 'Pembayaran GoFood tidak diperbolehkan untuk pesanan Dine In.';
+}
+if ($type === 'ONLINE' && $method === 'TUNAI') {
+    $errors[] = 'Pembayaran tunai tidak diperbolehkan untuk pesanan Online.';
+}
  if($type==='DINE_IN'&&!$meja)$errors[]='Pesanan dine-in wajib memilih meja.';
  if($type!=='DINE_IN')$meja='';
  if($type==='ONLINE'&&!$online)$errors[]='Kode order online wajib diisi.';
  if(min($diskon,$pajak,$service)<0)$errors[]='Komponen biaya tidak boleh negatif.';
- $sq=$pdo->prepare('SELECT idcabang FROM shift WHERE idshift=:id');$sq->execute(['id'=>$shift]);$shiftBranch=$sq->fetchColumn();
+$sq = $pdo->prepare("
+    SELECT idcabang
+    FROM shift
+    WHERE idshift = :id
+    AND kasakhir IS NULL
+    AND (
+        (
+            jamselesai > jammulai
+            AND CURRENT_TIMESTAMP >= (tanggal + jammulai)
+            AND CURRENT_TIMESTAMP < (tanggal + jamselesai)
+        )
+        OR
+        (
+            jamselesai <= jammulai
+            AND CURRENT_TIMESTAMP >= (tanggal + jammulai)
+            AND CURRENT_TIMESTAMP < (tanggal + INTERVAL '1 day' + jamselesai)
+        )
+    )
+");;$sq->execute(['id'=>$shift]);$shiftBranch=$sq->fetchColumn();
  $cq=$pdo->prepare('SELECT idcabang FROM pegawai WHERE idpegawai=:id AND iskasir=TRUE');$cq->execute(['id'=>$kasir]);$cashierBranch=$cq->fetchColumn();
  if(!$shiftBranch)$errors[]='Shift tidak ditemukan.';if(!$cashierBranch)$errors[]='Pegawai yang dipilih bukan kasir.';elseif($shiftBranch && trim((string)$cashierBranch)!==trim((string)$shiftBranch))$errors[]='Kasir harus berasal dari cabang yang sama dengan shift.';
  if($meja){$tq=$pdo->prepare('SELECT idcabang FROM meja WHERE idmeja=:id');$tq->execute(['id'=>$meja]);if(trim((string)$tq->fetchColumn())!==trim((string)$shiftBranch))$errors[]='Meja harus berasal dari cabang shift yang dipilih.';}
@@ -47,6 +99,95 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
   $ins->execute(['id'=>$id,'shift'=>$shift,'kasir'=>$kasir,'meja'=>$meja?:null,'pay'=>$payment,'now'=>$now,'type'=>$type,'online'=>$type==='ONLINE'?$online:null,'method'=>$method,'diskon'=>$diskon,'pajak'=>$pajak,'service'=>$service]);
   $di=$pdo->prepare("INSERT INTO detail_pesanan(idpesanan,noitem,idmenu,ukuran,jumlah,hargasatuan,catatan,jenisitem) VALUES(:id,:no,:menu,:size,:qty,:price,:note,'NORMAL')");
   foreach($items as $i=>$it)$di->execute(['id'=>$id,'no'=>$i+1,'menu'=>$it['menu'],'size'=>$it['size'],'qty'=>$it['qty'],'price'=>$it['price'],'note'=>$it['note']?:null]);
+
+// ==========================================
+// PENGURANGAN STOK BERDASARKAN RESEP
+// ==========================================
+
+// Hitung kebutuhan bahan baku dari seluruh item
+$stockNeeds = [];
+
+$recipeQuery = $pdo->prepare("
+    SELECT idBahan, takaran
+    FROM resep
+    WHERE idMenu = :menu
+");
+
+foreach ($items as $item) {
+    $recipeQuery->execute(['menu' => $item['menu']]);
+    $recipes = $recipeQuery->fetchAll();
+
+    if (!$recipes) {
+        throw new Exception(
+            'Resep belum tersedia untuk menu ID ' . $item['menu']
+        );
+    }
+
+    foreach ($recipes as $recipe) {
+        $idBahan = trim($recipe['idbahan']);
+        $needed = (float)$recipe['takaran'] * $item['qty'];
+
+        if (!isset($stockNeeds[$idBahan])) {
+            $stockNeeds[$idBahan] = 0;
+        }
+
+        $stockNeeds[$idBahan] += $needed;
+    }
+}
+
+// Kunci dan periksa stok pada cabang pesanan
+$checkStock = $pdo->prepare("
+    SELECT jumlahstok
+    FROM stok
+    WHERE idcabang = :cabang
+      AND idbahan = :bahan
+    FOR UPDATE
+");
+
+$reduceStock = $pdo->prepare("
+    UPDATE stok
+    SET jumlahstok = jumlahstok - :needed
+    WHERE idcabang = :cabang
+      AND idbahan = :bahan
+      AND jumlahstok >= :needed
+");
+
+foreach ($stockNeeds as $idBahan => $needed) {
+    $checkStock->execute([
+        'cabang' => $shiftBranch,
+        'bahan' => $idBahan
+    ]);
+
+    $currentStock = $checkStock->fetchColumn();
+
+    if ($currentStock === false) {
+        throw new Exception(
+            'Catatan stok bahan ' . $idBahan .
+            ' tidak tersedia pada cabang pesanan.'
+        );
+    }
+
+    if ((float)$currentStock < $needed) {
+        throw new Exception(
+            'Stok bahan ' . $idBahan .
+            ' tidak mencukupi. Tersedia: ' .
+            $currentStock . ', dibutuhkan: ' . $needed
+        );
+    }
+
+    $reduceStock->execute([
+        'needed' => $needed,
+        'cabang' => $shiftBranch,
+        'bahan' => $idBahan
+    ]);
+
+    if ($reduceStock->rowCount() !== 1) {
+        throw new Exception(
+            'Gagal memperbarui stok bahan ' . $idBahan
+        );
+    }
+}
+
   $pdo->commit();flash('success',"Pesanan {$id} berhasil dibuat. Total transaksi: ".money($subtotal-$diskon+$pajak+$service).'.');redirect('order_view.php?id='.urlencode($id));
  }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();error_log($e->getMessage());$errors[] = 'Transaksi gagal disimpan. Silakan periksa kembali data pesanan.';}}
 }
