@@ -1,6 +1,6 @@
-# Dawend Coffee — Website CRUD Fase 4
+# Dawend Coffee
 
-Aplikasi web sederhana untuk **proses bisnis transaksi pemesanan dan penjualan** Dawend Coffee. Dibangun menggunakan PHP Native (PDO) dan PostgreSQL, mengikuti struktur fisik Fase 3.
+Aplikasi web sederhana untuk **proses bisnis transaksi pemesanan dan penjualan** Dawend Coffee. Dibangun menggunakan PHP Native (PDO) dan PostgreSQL, mengikuti struktur fisik yang telah dibuat.
 
 ## Fitur
 
@@ -8,14 +8,12 @@ Aplikasi web sederhana untuk **proses bisnis transaksi pemesanan dan penjualan**
 - Read: daftar transaksi, pencarian berdasarkan ID/kasir/cabang, filter status, dan detail transaksi.
 - Create: membuat pesanan dengan satu atau lebih item; validasi shift, kasir, cabang, meja, tipe pesanan, dan harga aktif.
 - Update: memperbarui status pesanan, metode pembayaran, diskon, pajak, dan service charge. Waktu saji otomatis dicatat ketika status menjadi `DISAJIKAN`.
-- Delete: menghapus pesanan dengan konfirmasi; detail ikut terhapus melalui FK `ON DELETE CASCADE` dari Fase 3.
+- Delete: menghapus pesanan dengan konfirmasi; detail ikut terhapus melalui FK `ON DELETE CASCADE` dari Database.
 - Menggunakan prepared statements melalui PDO.
 
 ## Kesesuaian dengan database Fase 3
 
 Aplikasi memanfaatkan tabel `PESANAN`, `DETAIL_PESANAN`, `SHIFT`, `CABANG`, `PEGAWAI`, `MEJA`, `MENU`, dan `RIWAYAT_HARGA`. Tidak membuat skema baru dan tidak memerlukan tabel tambahan. Query ditulis menggunakan nama identifier PostgreSQL tanpa tanda kutip (sehingga mengikuti perilaku PostgreSQL yang melipat nama identifier menjadi huruf kecil).
-
-> Catatan: Fase 2 dan Fase 3 memakai proyek **Dawend Coffee**, sedangkan dokumen Fase 1 yang diberikan berjudul **Cafe Senja**. Website ini mengikuti skema Dawend Coffee pada Fase 2/3 karena Fase 4 mensyaratkan penggunaan database Fase 3.
 
 ## Persiapan
 
@@ -62,7 +60,7 @@ Lalu buka `http://localhost:8000`.
 
 ## Catatan implementasi
 
-- Kode pesanan dan pembayaran dibuat otomatis dalam format `PSNxx` dan `PAYxxxxx`, sesuai panjang kolom Fase 3. Untuk penggunaan produksi, sebaiknya ganti generator ini dengan PostgreSQL sequence agar lebih kuat untuk transaksi serentak.
+- Kode pesanan dan pembayaran dibuat otomatis dalam format `PSNxx` dan `PAYxxxxx`, sesuai panjang kolom pada Database. Untuk penggunaan produksi, sebaiknya ganti generator ini dengan PostgreSQL sequence agar lebih kuat untuk transaksi serentak.
 - Aplikasi ini merupakan demonstrator CRUD untuk kebutuhan tugas, belum memiliki autentikasi/login dan pembatasan hak akses per peran.
 - Total dihitung dari detail item (`jumlah × hargaSatuan`) dikurangi diskon lalu ditambah pajak dan service charge. Nilai harga satuan disalin ke detail agar riwayat transaksi tidak berubah ketika harga menu diperbarui.
-- Jika dropdown kosong, periksa apakah skrip INSERT Fase 3 sudah dijalankan dan apakah ada shift/kasir/menu/harga yang tersedia.
+- Jika dropdown kosong, periksa apakah skrip INSERT pada Database sudah dijalankan dan apakah ada shift/kasir/menu/harga yang tersedia.
